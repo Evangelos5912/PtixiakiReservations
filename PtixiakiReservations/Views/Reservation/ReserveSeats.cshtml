@@ -7,7 +7,6 @@
     var layoutId = Model.LayoutId;
 }
 
-<!-- Primary Container for Seat Reservation Flow -->
 <div class="min-h-screen bg-gray-50/50 py-6 sm:py-10 px-4 sm:px-6 lg:px-8 pb-32 sm:pb-12">
     <div class="max-w-6xl mx-auto">
         
@@ -227,6 +226,16 @@
         let initialDistance = null;
         let initialScale = null;
 
+        function numVal(...vals) {
+            for (const v of vals) {
+                if (v !== undefined && v !== null && v !== '') {
+                    const n = parseFloat(v);
+                    if (!isNaN(n)) return n;
+                }
+            }
+            return 0;
+        }
+
         const seatConnection = new signalR.HubConnectionBuilder()
             .withUrl("/seathub")
             .withAutomaticReconnect()
@@ -327,14 +336,23 @@
         function fitLayoutToViewport() {
             if (!fabricCanvas) return;
 
-            const allItems = [...(currentSeatsCache || []), ...(currentShapesCache || [])];
-            
-            if (allItems.length === 0) return;
+            const container = document.getElementById('canvas-wrapper');
+            const viewportWidth = container.clientWidth;
+            const viewportHeight = container.clientHeight;
 
-            const xs = allItems.map(s => parseFloat(s.x) || parseFloat(s.X) || 0);
-            const ys = allItems.map(s => parseFloat(s.y) || parseFloat(s.Y) || 0);
-            const maxXs = allItems.map(s => (parseFloat(s.x) || parseFloat(s.X) || 0) + (parseFloat(s.width) || 60));
-            const maxYs = allItems.map(s => (parseFloat(s.y) || parseFloat(s.Y) || 0) + (parseFloat(s.height) || 60));
+            fabricCanvas.setWidth(viewportWidth);
+            fabricCanvas.setHeight(viewportHeight);
+
+            const allItems = [...(currentSeatsCache || []), ...(currentShapesCache || [])];
+            if (allItems.length === 0) {
+                fabricCanvas.requestRenderAll();
+                return;
+            }
+
+            const xs = allItems.map(s => numVal(s.x, s.X));
+            const ys = allItems.map(s => numVal(s.y, s.Y));
+            const maxXs = allItems.map(s => numVal(s.x, s.X) + (numVal(s.width, s.Width) || 60));
+            const maxYs = allItems.map(s => numVal(s.y, s.Y) + (numVal(s.height, s.Height) || 60));
 
             const minX = Math.min(...xs);
             const minY = Math.min(...ys);
@@ -344,13 +362,6 @@
             const padding = window.innerWidth < 640 ? 50 : 100; 
             const contentWidth = (maxX - minX) + (padding * 2);
             const contentHeight = (maxY - minY) + (padding * 2);
-
-            const container = document.getElementById('canvas-wrapper');
-            const viewportWidth = container.clientWidth;
-            const viewportHeight = container.clientHeight;
-
-            fabricCanvas.setWidth(viewportWidth);
-            fabricCanvas.setHeight(viewportHeight);
 
             const scaleX = viewportWidth / contentWidth;
             const scaleY = viewportHeight / contentHeight;
@@ -377,14 +388,16 @@
             
             if (layoutId === 0) return; 
 
+            const wrapper = document.getElementById('canvas-wrapper');
+
             fabricCanvas = new fabric.Canvas('seatCanvas', { 
                 selection: false,
                 renderOnAddRemove: false,
                 preserveObjectStacking: true,
-                allowTouchScrolling: false
+                allowTouchScrolling: false,
+                width: wrapper.clientWidth,
+                height: wrapper.clientHeight
             });
-            
-            const wrapper = document.getElementById('canvas-wrapper');
             
             wrapper.addEventListener('touchstart', function(e) {
                 if (e.target.closest('button')) return;
@@ -535,15 +548,126 @@
                 const seatData = seatRes.ok ? await seatRes.json() : [];
                 const shapeData = shapeRes.ok ? await shapeRes.json() : [];
                 const layoutData = layoutRes.ok ? await layoutRes.json() : { groups: [] };
-                const groupsData = layoutData.groups || [];
+                const rawGroups = layoutData.groups || layoutData.Groups || [];
 
-                currentSeatsCache = seatData;
-                currentShapesCache = shapeData;
-                currentGroupsCache = groupsData;
+                const seatGroupMapById = new Map();
+                const seatGroupMapByName = new Map();
+                const shapeGroupMapById = new Map();
+                const shapeGroupMapByName = new Map();
+
+                const normalizedGroups = rawGroups.map((g, idx) => {
+                    const groupKey = String(g.id ?? g.Id ?? `idx-${idx}`);
+                    const gLeft = numVal(g.left, g.Left, g.x, g.X);
+                    const gTop = numVal(g.top, g.Top, g.y, g.Y);
+
+                    const selUnits = g.selectableUnits || g.SelectableUnits || [];
+                    selUnits.forEach(u => {
+                        const info = {
+                            groupKey,
+                            x: numVal(u.x, u.X) + gLeft,
+                            y: numVal(u.y, u.Y) + gTop,
+                            width: numVal(u.width, u.Width) || 60,
+                            height: numVal(u.height, u.Height) || 60
+                        };
+                        const uid = u.id ?? u.Id;
+                        const uname = u.name ?? u.Name;
+                        if (uid !== undefined && uid !== null) seatGroupMapById.set(String(uid), info);
+                        if (uname !== undefined && uname !== null) seatGroupMapByName.set(uname, info);
+                    });
+
+                    const nonSelUnits = g.nonSelectableUnits || g.NonSelectableUnits || [];
+                    nonSelUnits.forEach(u => {
+                        const info = {
+                            groupKey,
+                            x: numVal(u.x, u.X) + gLeft,
+                            y: numVal(u.y, u.Y) + gTop,
+                            width: numVal(u.width, u.Width) || 100,
+                            height: numVal(u.height, u.Height) || 100,
+                            shapeType: u.shapeType ?? u.ShapeType ?? 'rectangle',
+                            backgroundColor: u.backgroundColor ?? u.BackgroundColor ?? '#D1D5DB',
+                            name: u.name ?? u.Name ?? '',
+                            id: u.id ?? u.Id
+                        };
+                        const uid = u.id ?? u.Id;
+                        const uname = u.name ?? u.Name;
+                        if (uid !== undefined && uid !== null) shapeGroupMapById.set(String(uid), info);
+                        if (uname !== undefined && uname !== null) shapeGroupMapByName.set(uname, info);
+                    });
+
+                    return { ...g, groupKey, left: gLeft, top: gTop };
+                });
+
+                const normalizedSeats = seatData.map(s => {
+                    const sid = s.id ?? s.Id;
+                    const sname = s.name ?? s.Name ?? '';
+                    const grpInfo = (sid !== undefined && sid !== null ? seatGroupMapById.get(String(sid)) : null) || seatGroupMapByName.get(sname);
+
+                    return {
+                        ...s,
+                        id: sid,
+                        name: sname,
+                        available: s.available ?? s.Available ?? true,
+                        x: grpInfo ? grpInfo.x : numVal(s.x, s.X),
+                        y: grpInfo ? grpInfo.y : numVal(s.y, s.Y),
+                        width: grpInfo ? grpInfo.width : (numVal(s.width, s.Width) || 60),
+                        height: grpInfo ? grpInfo.height : (numVal(s.height, s.Height) || 60),
+                        groupId: grpInfo ? grpInfo.groupKey : null
+                    };
+                });
+
+                const seenShapeIds = new Set();
+                const seenShapeNames = new Set();
+                const normalizedShapes = shapeData.map(s => {
+                    const sid = s.id ?? s.Id;
+                    const sname = s.name ?? s.Name ?? '';
+                    if (sid !== undefined && sid !== null) seenShapeIds.add(String(sid));
+                    if (sname) seenShapeNames.add(sname);
+
+                    const grpInfo = (sid !== undefined && sid !== null ? shapeGroupMapById.get(String(sid)) : null) || shapeGroupMapByName.get(sname);
+
+                    return {
+                        ...s,
+                        id: sid,
+                        name: sname,
+                        shapeType: s.shapeType ?? s.ShapeType ?? (grpInfo ? grpInfo.shapeType : 'rectangle'),
+                        backgroundColor: s.backgroundColor ?? s.BackgroundColor ?? (grpInfo ? grpInfo.backgroundColor : '#D1D5DB'),
+                        x: grpInfo ? grpInfo.x : numVal(s.x, s.X),
+                        y: grpInfo ? grpInfo.y : numVal(s.y, s.Y),
+                        width: grpInfo ? grpInfo.width : (numVal(s.width, s.Width) || 100),
+                        height: grpInfo ? grpInfo.height : (numVal(s.height, s.Height) || 100),
+                        groupId: grpInfo ? grpInfo.groupKey : null
+                    };
+                });
+
+                shapeGroupMapById.forEach((info, key) => {
+                    if (!seenShapeIds.has(key) && (!info.name || !seenShapeNames.has(info.name))) {
+                        normalizedShapes.push({
+                            id: info.id,
+                            name: info.name,
+                            shapeType: info.shapeType,
+                            backgroundColor: info.backgroundColor,
+                            x: info.x,
+                            y: info.y,
+                            width: info.width,
+                            height: info.height,
+                            groupId: info.groupKey
+                        });
+                    }
+                });
+
+                currentSeatsCache = normalizedSeats;
+                currentShapesCache = normalizedShapes;
+                currentGroupsCache = normalizedGroups;
 
                 fabricCanvas.clear();
 
-                renderMap(fabricCanvas, seatData, shapeData, groupsData);
+                if (normalizedSeats.length === 0 && normalizedShapes.length === 0) {
+                    fitLayoutToViewport();
+                    showNoSeatsMessageOnFabric(fabricCanvas);
+                    return;
+                }
+
+                renderMap(fabricCanvas, normalizedSeats, normalizedShapes, normalizedGroups);
                 fitLayoutToViewport();
                 
             } catch (error) {
@@ -625,20 +749,24 @@
 
             if (groups) {
                 groups.forEach(group => {
-                    const childNames = new Set();
-                    if(group.selectableUnits) group.selectableUnits.forEach(u => childNames.add(u.name));
-                    if(group.nonSelectableUnits) group.nonSelectableUnits.forEach(u => childNames.add(u.name));
-
                     const bounds = [];
-                    seats.forEach(s => { if(childNames.has(s.name)) bounds.push({ x: s.x||s.X, y: s.y||s.Y, w: 60, h: 60 }); });
-                    shapes.forEach(s => { if(childNames.has(s.name)) bounds.push({ x: s.x||s.X, y: s.y||s.Y, w: s.width||100, h: s.height||100 }); });
+                    seats.forEach(s => {
+                        if (s.groupId === group.groupKey) {
+                            bounds.push({ x: s.x, y: s.y, w: s.width || 60, h: s.height || 60 });
+                        }
+                    });
+                    shapes.forEach(s => {
+                        if (s.groupId === group.groupKey) {
+                            bounds.push({ x: s.x, y: s.y, w: s.width || 100, h: s.height || 100 });
+                        }
+                    });
 
                     if (bounds.length === 0) return;
 
-                    const minX = Math.min(...bounds.map(c => parseFloat(c.x) || 0));
-                    const minY = Math.min(...bounds.map(c => parseFloat(c.y) || 0));
-                    const maxX = Math.max(...bounds.map(c => (parseFloat(c.x) || 0) + (parseFloat(c.w) || 0)));
-                    const maxY = Math.max(...bounds.map(c => (parseFloat(c.y) || 0) + (parseFloat(c.h) || 0)));
+                    const minX = Math.min(...bounds.map(c => c.x));
+                    const minY = Math.min(...bounds.map(c => c.y));
+                    const maxX = Math.max(...bounds.map(c => c.x + c.w));
+                    const maxY = Math.max(...bounds.map(c => c.y + c.h));
 
                     const groupRect = new fabric.Rect({
                         left: minX - 15, top: minY - 15,
@@ -661,29 +789,32 @@
                     const fill = shape.backgroundColor || '#D1D5DB';
                     const width = shape.width || 100;
                     const height = shape.height || 100;
-                    const posX = parseFloat(shape.x) || parseFloat(shape.X) || 0;
-                    const posY = parseFloat(shape.y) || parseFloat(shape.Y) || 0;
+                    const posX = shape.x;
+                    const posY = shape.y;
 
                     if (shape.shapeType === 'ellipse') {
                         fabricShape = new fabric.Ellipse({
+                            left: 0, top: 0,
                             rx: width / 2, ry: height / 2,
                             fill: fill, opacity: 0.8, stroke: '#9CA3AF', strokeWidth: 1,
                             originX: 'left', originY: 'top' 
                         });
                     } else if (shape.shapeType === 'triangle') {
                         fabricShape = new fabric.Triangle({
+                            left: 0, top: 0,
                             width: width, height: height, fill: fill, opacity: 0.8,
                             originX: 'left', originY: 'top'
                         });
                     } else {
                         fabricShape = new fabric.Rect({
+                            left: 0, top: 0,
                             width: width, height: height,
                             fill: fill, opacity: 0.8, stroke: '#9CA3AF', strokeWidth: 1,
                             originX: 'left', originY: 'top'
                         });
                     }
 
-                    const shapeText = new fabric.Text(shape.name, {
+                    const shapeText = new fabric.Text(shape.name || '', {
                         originX: 'center', originY: 'center',
                         left: width / 2, top: height / 2,
                         fill: fill === '#4B5563' ? '#FFFFFF' : '#1F2937', 
@@ -694,6 +825,7 @@
 
                     const shapeGroup = new fabric.Group([fabricShape, shapeText], {
                         left: posX, top: posY,
+                        originX: 'left', originY: 'top',
                         selectable: false, evented: false,
                         objectCaching: true
                     });
@@ -704,24 +836,28 @@
             if (seats) {
                 seats.forEach(seat => {
                     seatNames[seat.id] = seat.name;
-                    const posX = parseFloat(seat.x) || parseFloat(seat.X) || 0;
-                    const posY = parseFloat(seat.y) || parseFloat(seat.Y) || 0;
+                    const posX = seat.x;
+                    const posY = seat.y;
+                    const width = seat.width || 60;
+                    const height = seat.height || 60;
                     
                     const seatRect = new fabric.Rect({
-                        width: 60, height: 60, 
+                        left: 0, top: 0,
+                        width: width, height: height, 
                         fill: seat.available ? '#10b981' : '#ef4444', 
                         stroke: seat.available ? '#059669' : '#b91c1c', strokeWidth: 1, rx: 6, ry: 6,
                         originX: 'left', originY: 'top', shadow: new fabric.Shadow({ color: 'rgba(0,0,0,0.1)', blur: 2 })
                     });
 
-                    const seatText = new fabric.Text(seat.name, {
+                    const seatText = new fabric.Text(seat.name || '', {
                         originX: 'center', originY: 'center',
-                        left: 30, top: 30,
+                        left: width / 2, top: height / 2,
                         fill: 'white', fontSize: 12, fontFamily: 'Arial', fontWeight: 'bold'
                     });
 
                     const seatGroup = new fabric.Group([seatRect, seatText], {
                         left: posX, top: posY,
+                        originX: 'left', originY: 'top',
                         selectable: seat.available,
 
                         hasControls: false, 
