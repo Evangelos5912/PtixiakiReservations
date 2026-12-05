@@ -317,14 +317,16 @@
             let zoom = fabricCanvas.getZoom() * 1.1;
             if (zoom > 5) zoom = 5;
             fabricCanvas.zoomToPoint({ x: fabricCanvas.width / 2, y: fabricCanvas.height / 2 }, zoom);
+            fabricCanvas.requestRenderAll();
             updateZoomText();
         }
 
         function ZoomOut() {
             if (!fabricCanvas) return;
             let zoom = fabricCanvas.getZoom() / 1.1;
-            if (zoom < 0.1) zoom = 0.1;
+            if (zoom < 0.05) zoom = 0.05;
             fabricCanvas.zoomToPoint({ x: fabricCanvas.width / 2, y: fabricCanvas.height / 2 }, zoom);
+            fabricCanvas.requestRenderAll();
             updateZoomText();
         }
 
@@ -436,6 +438,7 @@
                     if (newScale < 0.05) newScale = 0.05;
                     
                     fabricCanvas.zoomToPoint({ x: mouseX, y: mouseY }, newScale);
+                    fabricCanvas.requestRenderAll();
                     updateZoomText();
                 } else if (e.touches.length === 1 && fabricCanvas.isDragging) {
                     e.preventDefault();
@@ -513,7 +516,8 @@
                 if (zoom < 0.05) zoom = 0.05;
                 
                 fabricCanvas.zoomToPoint({ x: opt.e.offsetX, y: opt.e.offsetY }, zoom);
-                fabricCanvas.calcOffset(); 
+                fabricCanvas.calcOffset();
+                fabricCanvas.requestRenderAll();
                 
                 opt.e.preventDefault();
                 opt.e.stopPropagation();
