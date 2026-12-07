@@ -454,18 +454,26 @@
         btn.disabled = true;
         btn.innerHTML = "Sending...";
 
-        const response = await fetch('/ApplicationUser/GenerateEmailConfirmationCode', { 
-            method: 'POST',
-            headers: { 'RequestVerificationToken': __RequestVerificationToken }
-        });
+        try {
+            const response = await fetch('/ApplicationUser/GenerateEmailConfirmationCode', { 
+                method: 'POST',
+                headers: { 'RequestVerificationToken': __RequestVerificationToken }
+            });
 
-        if (response.ok) {
-            step1.classList.add('hidden');
-            step2.classList.remove('hidden');
-            input.focus();
-        } else {
+            if (response.ok) {
+                step1.classList.add('hidden');
+                step2.classList.remove('hidden');
+                input.focus();
+            } else {
+                const err = await response.json().catch(() => ({}));
+                btn.disabled = false;
+                btn.innerHTML = "Send Code";
+                alert(err.message || `Failed to send verification code (${response.status}).`);
+            }
+        } catch (e) {
             btn.disabled = false;
             btn.innerHTML = "Send Code";
+            alert("Network error while sending verification code.");
         }
     }
 
@@ -513,18 +521,24 @@
         const btn = document.getElementById('btnSendOld');
         btn.disabled = true; btn.innerHTML = "Sending...";
 
-        const response = await fetch('/ApplicationUser/GenerateEmailConfirmationCode', { 
-            method: 'POST',
-            headers: { 'RequestVerificationToken': __RequestVerificationToken }
-        });
+        try {
+            const response = await fetch('/ApplicationUser/GenerateEmailConfirmationCode', { 
+                method: 'POST',
+                headers: { 'RequestVerificationToken': __RequestVerificationToken }
+            });
 
-        if (response.ok) {
-            changeStep1_Old.classList.add('hidden');
-            changeStep2_Old.classList.remove('hidden');
-            oldCodeInput.focus();
-        } else {
+            if (response.ok) {
+                changeStep1_Old.classList.add('hidden');
+                changeStep2_Old.classList.remove('hidden');
+                oldCodeInput.focus();
+            } else {
+                const err = await response.json().catch(() => ({}));
+                btn.disabled = false; btn.innerHTML = "Send Code";
+                alert(err.message || `Failed to send verification code (${response.status}).`);
+            }
+        } catch (e) {
             btn.disabled = false; btn.innerHTML = "Send Code";
-            alert("Failed to send verification code. Please try again.");
+            alert("Network error while sending verification code.");
         }
     }
 
@@ -547,7 +561,7 @@
     }
 
     async function sendNewEmailCode() {
-        const targetEmail = newEmailInput.value;
+        const targetEmail = newEmailInput.value.trim();
         if (!targetEmail || !targetEmail.includes('\x40')) return;
 
         const btn = document.getElementById('btnSendNew');
@@ -569,11 +583,13 @@
                 changeStep4_New.classList.remove('hidden');
                 newCodeInput.focus();
             } else {
-                throw new Error("Validation Failed");
+                const err = await response.json().catch(() => ({}));
+                btn.disabled = false; btn.innerHTML = "Send Code";
+                alert(err.message || `Failed to send code (${response.status}).`);
             }
         } catch (e) {
             btn.disabled = false; btn.innerHTML = "Send Code";
-            alert("Failed to send code. Ensure the email is valid and not already in use.");
+            alert("Network error while sending verification code.");
         }
     }
 

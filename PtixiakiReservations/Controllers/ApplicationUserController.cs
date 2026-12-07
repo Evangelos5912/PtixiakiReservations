@@ -351,9 +351,12 @@ namespace PtixiakiReservations.Controllers
         public async Task<IActionResult> GenerateEmailConfirmationCode()
         {
             var user = await _userManager.GetUserAsync(User);
-            if (user == null) return NotFound();
+            if (user == null) return NotFound(new { message = "User not found." });
+            if (string.IsNullOrWhiteSpace(user.Email)) return BadRequest(new { message = "No email address is set on this account." });
 
-            var code = await _userManager.GenerateTwoFactorTokenAsync(user, "Email");
+            string code = System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
+            var cacheKey = $"EmailConfirm_{user.Id}";
+            _cache.Set(cacheKey, code, TimeSpan.FromMinutes(10));
 
             string subject = "Your EventSphere Security Code";
             string message = $@"
@@ -367,12 +370,13 @@ namespace PtixiakiReservations.Controllers
             try
             {
                 await _emailService.SendEmailAsync(user.Email, subject, message);
-                return Ok(); 
+                return Ok();
             }
             catch (Exception ex)
             {
-                Console.WriteLine($"EMAIL ERROR: {ex.Message}");
-                return StatusCode(500, new { message = "Failed to send verification email. Please try again." });
+                _cache.Remove(cacheKey);
+                Console.WriteLine($"EMAIL ERROR: {ex}");
+                return StatusCode(500, new { message = $"Failed to send verification email: {ex.Message}" });
             }
         }
 
@@ -383,11 +387,11 @@ namespace PtixiakiReservations.Controllers
             var user = await _userManager.GetUserAsync(User);
             if (user == null) return NotFound();
 
-            var isValid = await _userManager.VerifyTwoFactorTokenAsync(user, "Email", code);
-
-            if (isValid)
+            var cacheKey = $"EmailConfirm_{user.Id}";
+            if (_cache.TryGetValue(cacheKey, out string expectedCode) && code?.Trim() == expectedCode)
             {
-                user.EmailConfirmed = true; 
+                _cache.Remove(cacheKey);
+                user.EmailConfirmed = true;
                 await _userManager.UpdateAsync(user);
                 return Ok(new { success = true });
             }
@@ -415,9 +419,11 @@ namespace PtixiakiReservations.Controllers
             var user = await _userManager.GetUserAsync(User);
             if (user == null) return Unauthorized();
 
-            var isValid = await _userManager.VerifyTwoFactorTokenAsync(user, "Email", code);
-            if (!isValid) return BadRequest(new { message = "Invalid or expired code." });
+            var cacheKey = $"EmailConfirm_{user.Id}";
+            if (!_cache.TryGetValue(cacheKey, out string expectedCode) || code?.Trim() != expectedCode)
+                return BadRequest(new { message = "Invalid or expired code." });
 
+            _cache.Remove(cacheKey);
             return Ok();
         }
 
@@ -426,21 +432,22 @@ namespace PtixiakiReservations.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> GenerateEmailChangeCode([FromBody] EmailChangeRequestDto request)
         {
-            if (string.IsNullOrWhiteSpace(request?.NewEmail)) return BadRequest();
+            var newEmail = request?.NewEmail?.Trim();
+            if (string.IsNullOrWhiteSpace(newEmail))
+                return BadRequest(new { message = "Please enter a valid email address." });
 
             var user = await _userManager.GetUserAsync(User);
             if (user == null) return Unauthorized();
 
-            var existingUser = await _userManager.FindByEmailAsync(request.NewEmail);
+            var existingUser = await _userManager.FindByEmailAsync(newEmail);
             if (existingUser != null && existingUser.Id != user.Id)
             {
-                return Ok(); 
+                return BadRequest(new { message = "This email address is already in use." });
             }
 
-            var random = new Random();
-            string otpCode = random.Next(100000, 999999).ToString();
+            string otpCode = System.Security.Cryptography.RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
 
-            var cacheKey = $"EmailChange_{user.Id}_{request.NewEmail.ToLower()}";
+            var cacheKey = $"EmailChange_{user.Id}_{newEmail.ToLower()}";
             _cache.Set(cacheKey, otpCode, TimeSpan.FromMinutes(10));
 
             string subject = "Verify your new email address";
@@ -450,10 +457,18 @@ namespace PtixiakiReservations.Controllers
                     <p>Your verification code to change your email is: <strong style='font-size: 24px; color: #4F46E5;'>{otpCode}</strong></p>
                     <p style='font-size: 12px; color: #666;'>This code expires in 10 minutes.</p>
                 </div>";
-            
-            await _emailService.SendEmailAsync(request.NewEmail, subject, message);
 
-            return Ok();
+            try
+            {
+                await _emailService.SendEmailAsync(newEmail, subject, message);
+                return Ok();
+            }
+            catch (Exception ex)
+            {
+                _cache.Remove(cacheKey);
+                Console.WriteLine($"EMAIL ERROR: {ex}");
+                return StatusCode(500, new { message = $"Failed to send verification email: {ex.Message}" });
+            }
         }
 
         // Validates OTP, updates email, and synchronizes search index
@@ -461,28 +476,31 @@ namespace PtixiakiReservations.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> ConfirmEmailChangeCode([FromBody] ConfirmEmailChangeDto request)
         {
-            if (string.IsNullOrWhiteSpace(request?.Code) || string.IsNullOrWhiteSpace(request?.NewEmail))
+            var cleanCode = request?.Code?.Trim();
+            var cleanEmail = request?.NewEmail?.Trim();
+
+            if (string.IsNullOrWhiteSpace(cleanCode) || string.IsNullOrWhiteSpace(cleanEmail))
                 return BadRequest();
 
             var user = await _userManager.GetUserAsync(User);
             if (user == null) return Unauthorized();
 
-            var cacheKey = $"EmailChange_{user.Id}_{request.NewEmail.ToLower()}";
+            var cacheKey = $"EmailChange_{user.Id}_{cleanEmail.ToLower()}";
             if (!_cache.TryGetValue(cacheKey, out string expectedCode))
             {
                 return BadRequest(new { message = "Code has expired. Please request a new one." });
             }
 
-            if (request.Code != expectedCode)
+            if (cleanCode != expectedCode)
             {
                 return BadRequest(new { message = "Invalid verification code." });
             }
 
             _cache.Remove(cacheKey);
 
-            user.Email = request.NewEmail;
-            user.EmailConfirmed = true; 
-            user.UserName = request.NewEmail; 
+            user.Email = cleanEmail;
+            user.EmailConfirmed = true;
+            user.UserName = cleanEmail;
 
             var result = await _userManager.UpdateAsync(user);
 
@@ -515,7 +533,7 @@ namespace PtixiakiReservations.Controllers
             if (user == null) return Unauthorized();
 
             var result = await _userManager.ChangePasswordAsync(user, request.CurrentPassword, request.NewPassword);
-            
+
             if (result.Succeeded)
             {
                 await _signInManager.RefreshSignInAsync(user);
@@ -529,8 +547,15 @@ namespace PtixiakiReservations.Controllers
                         <p>If you made this change, you can safely ignore this email.</p>
                         <p style='color: #DC2626; font-weight: bold;'>If you did not make this change, please contact support immediately!</p>
                     </div>";
-                
-                await _emailService.SendEmailAsync(user.Email, subject, message);
+
+                try
+                {
+                    await _emailService.SendEmailAsync(user.Email, subject, message);
+                }
+                catch (Exception ex)
+                {
+                    Console.WriteLine($"EMAIL ERROR: {ex}");
+                }
 
                 return Ok();
             }
