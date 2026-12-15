@@ -117,7 +117,7 @@ try
     builder.Services.Configure<ElasticSettings>(builder.Configuration.GetSection("ElasticSettings"));
     builder.Services.AddSingleton<IElasticSearch, ElasticSearchService>();
 
-    builder.Services.AddTransient<IEusing Microsoft.Extensions.FileProviders; and using PtixiakiReservations.Services;mailService, EmailService>();
+    builder.Services.AddTransient<IEmailService, EmailService>();
 
     builder.Services.AddScoped<IEventGeneratorService, EventGeneratorService>();
 
@@ -146,7 +146,7 @@ try
 if (!builder.Environment.IsEnvironment("EF"))
 {
     using (var scope = app.Services.CreateScope())
-    {using Microsoft.Extensions.FileProviders; and using PtixiakiReservations.Services;
+    {
         var services = scope.ServiceProvider;
         var context = services.GetRequiredService<ApplicationDbContext>();
         var userManager = services.GetRequiredService<UserManager<ApplicationUser>>();
@@ -192,11 +192,14 @@ if (!builder.Environment.IsEnvironment("EF"))
 
     var imageStorage = app.Services.GetRequiredService<IImageStorageService>();
 
-    app.UseStaticFiles();
     app.UseStaticFiles(new StaticFileOptions
     {
         FileProvider = new PhysicalFileProvider(imageStorage.UploadsRoot),
-        RequestPath = "/images"
+        RequestPath = "/images",
+        OnPrepareResponse = ctx =>
+        {
+            ctx.Context.Response.Headers["Cache-Control"] = "public,max-age=31536000";
+        }
     });
 
     app.MapStaticAssets();
