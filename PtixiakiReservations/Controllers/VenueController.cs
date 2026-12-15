@@ -4,7 +4,6 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
@@ -13,37 +12,29 @@ using PtixiakiReservations.Data;
 using PtixiakiReservations.Models;
 using PtixiakiReservations.Models.ViewModels;
 using PtixiakiReservations.Services;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Processing;
-using SixLabors.ImageSharp.Formats.Webp;
 
 namespace PtixiakiReservations.Controllers
 {
     // Venue constraint, schema, and search mapping controller.
     public class VenueController : Controller
     {
-        private readonly IWebHostEnvironment _environment;
+        private readonly IImageStorageService _imageStorage;
         private readonly ApplicationDbContext _context;
         private readonly UserManager<ApplicationUser> _userManager;
         private readonly RoleManager<ApplicationRole> _roleManager;
         private readonly IElasticSearch _elasticSearch;
-        
-        [Obsolete] public readonly IHostingEnvironment HostingEnviromnet;
 
-        [Obsolete]
         public VenueController(
-            IWebHostEnvironment environment,
+            IImageStorageService imageStorage,
             ApplicationDbContext context,
-            IHostingEnvironment hostingEnviromnet, 
             UserManager<ApplicationUser> userManager,
             RoleManager<ApplicationRole> roleManager,
             IElasticSearch elasticSearch)
         {
-            _environment = environment;
+            _imageStorage = imageStorage;
             _roleManager = roleManager;
             _userManager = userManager;
             _context = context;
-            HostingEnviromnet = hostingEnviromnet;
             _elasticSearch = elasticSearch;
         }
 
@@ -245,28 +236,12 @@ namespace PtixiakiReservations.Controllers
                 {
                     if (model.Photo != null && model.Photo.Length > 0)
                     {
-                        if (!string.IsNullOrEmpty(venue.imgUrl))
+                        var oldImagePath = venue.imgUrl;
+                        uniqueFileName = await _imageStorage.SaveAsWebpAsync(model.Photo, "venues");
+
+                        if (!string.IsNullOrEmpty(oldImagePath))
                         {
-                            string oldFilePath = Path.Combine(_environment.WebRootPath, venue.imgUrl.TrimStart('/'));
-                            if (System.IO.File.Exists(oldFilePath)) System.IO.File.Delete(oldFilePath);
-                        }
-
-                        string uploadsFolder = Path.Combine(_environment.WebRootPath, "images", "venues");
-                        if (!Directory.Exists(uploadsFolder)) Directory.CreateDirectory(uploadsFolder);
-
-                        uniqueFileName = "/images/venues/" + Guid.NewGuid().ToString() + ".webp";
-                        string filePath = Path.Combine(_environment.WebRootPath, uniqueFileName.TrimStart('/'));
-
-                        using (var image = await SixLabors.ImageSharp.Image.LoadAsync(model.Photo.OpenReadStream()))
-                        {
-                            if (image.Width > 1920)
-                            {
-                                int newHeight = (int)((double)image.Height / image.Width * 1920);
-                                image.Mutate(x => x.Resize(1920, newHeight));
-                            }
-
-                            var encoder = new SixLabors.ImageSharp.Formats.Webp.WebpEncoder { Quality = 80 };
-                            await image.SaveAsync(filePath, encoder);
+                            _imageStorage.DeleteUploadedFile(oldImagePath);
                         }
                     }
 
@@ -349,23 +324,7 @@ namespace PtixiakiReservations.Controllers
                 {
                     try
                     {
-                        string uploadsFolder = Path.Combine(_environment.WebRootPath, "images", "venues");
-                        if (!Directory.Exists(uploadsFolder)) Directory.CreateDirectory(uploadsFolder);
-
-                        uniqueFileName = "/images/venues/" + Guid.NewGuid().ToString() + ".webp";
-                        string filePath = Path.Combine(_environment.WebRootPath, uniqueFileName.TrimStart('/'));
-
-                        using (var image = await SixLabors.ImageSharp.Image.LoadAsync(model.Photo.OpenReadStream()))
-                        {
-                            if (image.Width > 1920)
-                            {
-                                int newHeight = (int)((double)image.Height / image.Width * 1920);
-                                image.Mutate(x => x.Resize(1920, newHeight));
-                            }
-
-                            var encoder = new SixLabors.ImageSharp.Formats.Webp.WebpEncoder { Quality = 80 };
-                            await image.SaveAsync(filePath, encoder);
-                        }
+                        uniqueFileName = await _imageStorage.SaveAsWebpAsync(model.Photo, "venues");
                     }
                     catch (Exception ex)
                     {
@@ -465,7 +424,6 @@ namespace PtixiakiReservations.Controllers
         [Authorize(Roles = "Admin, Venue, SuperOrganizer")]
         [HttpPost, ActionName("Delete")]
         [ValidateAntiForgeryToken]
-        [Obsolete]
         public async Task<IActionResult> DeleteConfirmed(int id)
         {
             var venue = await _context.Venue.FindAsync(id);
@@ -487,6 +445,8 @@ namespace PtixiakiReservations.Controllers
                     .ThenInclude(c => c.GalleryImages) 
                 .ToListAsync();
 
+            var associatedImagePaths = new List<string>();
+
             if (associatedEvents.Any())
             {
                 var allEventIds = new List<int>();
@@ -495,10 +455,12 @@ namespace PtixiakiReservations.Controllers
                 foreach (var ev in associatedEvents)
                 {
                     allEventIds.Add(ev.Id);
+                    if (!string.IsNullOrEmpty(ev.ImagePath)) associatedImagePaths.Add(ev.ImagePath);
 
                     if (ev.GalleryImages != null && ev.GalleryImages.Any()) 
                     {
                         allGalleryImages.AddRange(ev.GalleryImages);
+                        associatedImagePaths.AddRange(ev.GalleryImages.Where(g => !string.IsNullOrEmpty(g.ImagePath)).Select(g => g.ImagePath));
                     }
 
                     if (ev.ChildEvents != null && ev.ChildEvents.Any())
@@ -507,9 +469,12 @@ namespace PtixiakiReservations.Controllers
                         
                         foreach (var child in ev.ChildEvents)
                         {
+                            if (!string.IsNullOrEmpty(child.ImagePath)) associatedImagePaths.Add(child.ImagePath);
+
                             if (child.GalleryImages != null && child.GalleryImages.Any())
                             {
                                 allGalleryImages.AddRange(child.GalleryImages);
+                                associatedImagePaths.AddRange(child.GalleryImages.Where(g => !string.IsNullOrEmpty(g.ImagePath)).Select(g => g.ImagePath));
                             }
                         }
                     }
@@ -564,14 +529,22 @@ namespace PtixiakiReservations.Controllers
             var venueCategories = await _context.VenueCategory.Where(vc => vc.VenueId == id).ToListAsync();
             if (venueCategories.Any()) _context.VenueCategory.RemoveRange(venueCategories);
 
-            if (!string.IsNullOrEmpty(venue.imgUrl))
-            {
-                string imagePath = Path.Combine(HostingEnviromnet.WebRootPath, "images", venue.imgUrl.TrimStart('/', '\\'));
-                if (System.IO.File.Exists(imagePath)) System.IO.File.Delete(imagePath);
-            }
+            var venueImagePath = venue.imgUrl;
 
             _context.Venue.Remove(venue);
             await _context.SaveChangesAsync();
+
+            if (!string.IsNullOrEmpty(venueImagePath))
+            {
+                _imageStorage.DeleteUploadedFile(venueImagePath);
+            }
+
+            foreach (var path in associatedImagePaths.Distinct())
+            {
+                bool stillUsed = await _context.Event.AnyAsync(e => e.ImagePath == path)
+                    || await _context.Set<EventImage>().AnyAsync(g => g.ImagePath == path);
+                if (!stillUsed) _imageStorage.DeleteUploadedFile(path);
+            }
 
             await RemoveVenueFromElasticAsync(id);
             
@@ -612,13 +585,17 @@ namespace PtixiakiReservations.Controllers
         // Returns safe file path or fallback default imagery vector.
         private string GetImagePath(string imageUrl)
         {
-            if (string.IsNullOrEmpty(imageUrl)) return "~/images/image.jpg";
-            
-            var imagePath = Path.Combine(HostingEnviromnet.WebRootPath, "images", imageUrl);
-            
-            if (System.IO.File.Exists(imagePath)) return $"~/images/{imageUrl}";
-            
-            return "~/images/image.jpg";
+            if (string.IsNullOrEmpty(imageUrl)) return "/images/image.jpg";
+
+            if (_imageStorage.ResolvePhysicalPath(imageUrl) != null)
+            {
+                var clean = imageUrl.Replace('\\', '/').TrimStart('/');
+                return clean.StartsWith("images/", StringComparison.OrdinalIgnoreCase)
+                    ? "/" + clean
+                    : "/images/" + clean;
+            }
+
+            return "/images/image.jpg";
         }
     }
 }

@@ -531,6 +531,7 @@
                 if (isMaster) {
                     eventDetailsWrapper.classList.remove('hidden'); 
                     bottomActionBar.classList.remove('hidden');
+                    bottomActionBar.classList.add('sm:flex');
                     cancelChildBtn.classList.add('hidden'); 
                     subEventsListContainer.classList.add('hidden');
                     parentEventSection.classList.add('hidden');
@@ -553,6 +554,8 @@
                 } else {
                     eventDetailsWrapper.classList.add('hidden'); 
                     bottomActionBar.classList.add('hidden');
+                    bottomActionBar.classList.remove('sm:flex');
+                    cancelChildBtn.classList.add('hidden');
                     parentEventSection.classList.remove('hidden');
                     
                     if (hiddenIdInput.value) {
@@ -604,6 +607,7 @@
             window.showChildEventForm = function() {
                 eventDetailsWrapper.classList.remove('hidden');
                 bottomActionBar.classList.remove('hidden');
+                bottomActionBar.classList.add('sm:flex');
                 cancelChildBtn.classList.remove('hidden'); 
                 document.getElementById('Name').focus();
                 window.scrollTo({top: eventDetailsWrapper.offsetTop - 50, behavior: 'smooth'});
@@ -613,6 +617,8 @@
             window.hideChildEventForm = function() {
                 eventDetailsWrapper.classList.add('hidden');
                 bottomActionBar.classList.add('hidden');
+                bottomActionBar.classList.remove('sm:flex');
+                cancelChildBtn.classList.add('hidden');
                 
                 document.getElementById('Name').value = '';
                 document.getElementById('Description').value = '';

@@ -29,7 +29,7 @@ public class EventsController(
     RoleManager<ApplicationRole> roleManager,
     IElasticSearch elasticSearchService,
     ILogger<EventsController> logger,
-    IWebHostEnvironment environment)
+    IImageStorageService imageStorage)
     : Controller
 {
     // Syncs event document to Elasticsearch.
@@ -134,8 +134,8 @@ public class EventsController(
     {
         if (string.IsNullOrWhiteSpace(path)) return NotFound();
 
-        string physicalPath = Path.Combine(environment.WebRootPath, path.TrimStart('/', '\\'));
-        if (!System.IO.File.Exists(physicalPath)) return NotFound();
+        string? physicalPath = imageStorage.ResolvePhysicalPath(path);
+        if (physicalPath == null) return NotFound();
 
         try
         {
@@ -555,23 +555,7 @@ public class EventsController(
         {
             try
             {
-                string uploadsFolder = Path.Combine(environment.WebRootPath, "images", "events");
-                if (!Directory.Exists(uploadsFolder)) Directory.CreateDirectory(uploadsFolder);
-
-                string uniqueFileName = Guid.NewGuid().ToString() + ".webp";
-                string filePath = Path.Combine(uploadsFolder, uniqueFileName);
-
-                using (var image = await Image.LoadAsync(imageFile.OpenReadStream()))
-                {
-                    if (image.Width > 1920)
-                    {
-                        int newHeight = (int)((double)image.Height / image.Width * 1920);
-                        image.Mutate(x => x.Resize(1920, newHeight));
-                    }
-                    var encoder = new WebpEncoder { Quality = 80 };
-                    await image.SaveAsync(filePath, encoder);
-                }
-                newEvent.ImagePath = "/images/events/" + uniqueFileName;
+                newEvent.ImagePath = await imageStorage.SaveAsWebpAsync(imageFile, "events");
             }
             catch (Exception ex)
             {
@@ -582,29 +566,14 @@ public class EventsController(
 
         if (galleryFiles != null && galleryFiles.Count > 0)
         {
-            string galleryFolder = Path.Combine(environment.WebRootPath, "images", "events", "gallery");
-            if (!Directory.Exists(galleryFolder)) Directory.CreateDirectory(galleryFolder);
-
             newEvent.GalleryImages ??= new List<EventImage>();
 
             foreach (var file in galleryFiles)
             {
                 if (file.Length > 0)
                 {
-                    string uniqueFileName = Guid.NewGuid().ToString() + ".webp";
-                    string filePath = Path.Combine(galleryFolder, uniqueFileName);
-
-                    using (var image = await Image.LoadAsync(file.OpenReadStream()))
-                    {
-                        if (image.Width > 1920)
-                        {
-                            int newHeight = (int)((double)image.Height / image.Width * 1920);
-                            image.Mutate(x => x.Resize(1920, newHeight));
-                        }
-                        var encoder = new WebpEncoder { Quality = 80 };
-                        await image.SaveAsync(filePath, encoder);
-                    }
-                    newEvent.GalleryImages.Add(new EventImage { ImagePath = "/images/events/gallery/" + uniqueFileName });
+                    var galleryUrl = await imageStorage.SaveAsWebpAsync(file, "events", "gallery");
+                    newEvent.GalleryImages.Add(new EventImage { ImagePath = galleryUrl });
                 }
             }
         }
@@ -800,32 +769,18 @@ public class EventsController(
 
                 if (imageFile != null && imageFile.Length > 0)
                 {
-                    if (!string.IsNullOrEmpty(originalEvent.ImagePath))
-                    {
-                        string oldFilePath = Path.Combine(environment.WebRootPath, originalEvent.ImagePath.TrimStart('/'));
-                        if (System.IO.File.Exists(oldFilePath)) System.IO.File.Delete(oldFilePath);
-                    }
-
                     try
                     {
-                        string uploadsFolder = Path.Combine(environment.WebRootPath, "images", "events");
-                        if (!Directory.Exists(uploadsFolder)) Directory.CreateDirectory(uploadsFolder);
+                        var oldImagePath = originalEvent.ImagePath;
+                        var newImagePath = await imageStorage.SaveAsWebpAsync(imageFile, "events");
 
-                        string uniqueFileName = Guid.NewGuid().ToString() + ".webp";
-                        string filePath = Path.Combine(uploadsFolder, uniqueFileName);
-
-                        using (var image = await Image.LoadAsync(imageFile.OpenReadStream()))
+                        if (!string.IsNullOrEmpty(oldImagePath))
                         {
-                            if (image.Width > 1920)
-                            {
-                                int newHeight = (int)((double)image.Height / image.Width * 1920);
-                                image.Mutate(x => x.Resize(1920, newHeight));
-                            }
-                            var encoder = new WebpEncoder { Quality = 80 };
-                            await image.SaveAsync(filePath, encoder);
+                            bool stillReferenced = await context.Event.AnyAsync(e => e.Id != originalEvent.Id && e.ImagePath == oldImagePath);
+                            if (!stillReferenced) imageStorage.DeleteUploadedFile(oldImagePath);
                         }
 
-                        originalEvent.ImagePath = "/images/events/" + uniqueFileName;
+                        originalEvent.ImagePath = newImagePath;
                     }
                     catch (Exception)
                     {
@@ -839,15 +794,11 @@ public class EventsController(
 
                 if (galleryFiles != null && galleryFiles.Count > 0)
                 {
-                    string galleryFolder = Path.Combine(environment.WebRootPath, "images", "events", "gallery");
-                    if (!Directory.Exists(galleryFolder)) Directory.CreateDirectory(galleryFolder);
-
                     if (originalEvent.GalleryImages != null && originalEvent.GalleryImages.Any())
                     {
                         foreach (var oldImg in originalEvent.GalleryImages)
                         {
-                            string oldPath = Path.Combine(environment.WebRootPath, oldImg.ImagePath.TrimStart('/', '\\'));
-                            if (System.IO.File.Exists(oldPath)) System.IO.File.Delete(oldPath);
+                            imageStorage.DeleteUploadedFile(oldImg.ImagePath);
                         }
                         context.RemoveRange(originalEvent.GalleryImages);
                         originalEvent.GalleryImages.Clear();
@@ -859,21 +810,8 @@ public class EventsController(
                     {
                         if (file.Length > 0)
                         {
-                            string uniqueGalleryName = Guid.NewGuid().ToString() + ".webp";
-                            string galleryPath = Path.Combine(galleryFolder, uniqueGalleryName);
-
-                            using (var image = await Image.LoadAsync(file.OpenReadStream()))
-                            {
-                                if (image.Width > 1920)
-                                {
-                                    int newHeight = (int)((double)image.Height / image.Width * 1920);
-                                    image.Mutate(x => x.Resize(1920, newHeight));
-                                }
-                                var encoder = new WebpEncoder { Quality = 80 };
-                                await image.SaveAsync(galleryPath, encoder);
-                            }
-
-                            originalEvent.GalleryImages.Add(new EventImage { ImagePath = "/images/events/gallery/" + uniqueGalleryName });
+                            var galleryUrl = await imageStorage.SaveAsWebpAsync(file, "events", "gallery");
+                            originalEvent.GalleryImages.Add(new EventImage { ImagePath = galleryUrl });
                         }
                     }
                 }
@@ -965,11 +903,16 @@ public class EventsController(
             
             await context.Event.Where(e => e.Id == id).ExecuteDeleteAsync();
 
-            var allPathsToDelete = eventImagePaths.Concat(galleryImagePaths).Where(p => !string.IsNullOrEmpty(p)).ToList();
+            var allPathsToDelete = eventImagePaths.Concat(galleryImagePaths)
+                .Where(p => !string.IsNullOrEmpty(p))
+                .Distinct()
+                .ToList();
+
             foreach (var path in allPathsToDelete)
             {
-                string fullPath = Path.Combine(environment.WebRootPath, path.TrimStart('/', '\\'));
-                if (System.IO.File.Exists(fullPath)) System.IO.File.Delete(fullPath);
+                bool stillUsed = await context.Event.AnyAsync(e => e.ImagePath == path)
+                    || await context.Set<EventImage>().AnyAsync(g => g.ImagePath == path);
+                if (!stillUsed) imageStorage.DeleteUploadedFile(path);
             }
 
             foreach (var evId in allEventIds) await RemoveEventFromElasticAsync(evId);

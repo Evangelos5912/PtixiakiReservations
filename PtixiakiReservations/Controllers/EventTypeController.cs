@@ -11,6 +11,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using PtixiakiReservations.Data;
 using PtixiakiReservations.Models;
+using PtixiakiReservations.Services;
 
 namespace PtixiakiReservations.Controllers
 {
@@ -18,15 +19,15 @@ namespace PtixiakiReservations.Controllers
     public class EventTypeController : Controller
     {       
         private readonly ApplicationDbContext _context;
-        private readonly IWebHostEnvironment _environment;
+        private readonly IImageStorageService _imageStorage;
         private readonly ILogger<EventTypeController> _logger;
 
         public EventTypeController(
-            IWebHostEnvironment environment, 
+            IImageStorageService imageStorage, 
             ILogger<EventTypeController> logger, 
             ApplicationDbContext context)
         {
-            _environment = environment;
+            _imageStorage = imageStorage;
             _logger = logger;
             _context = context;
         }
@@ -89,18 +90,7 @@ namespace PtixiakiReservations.Controllers
             {
                 try
                 {
-                    string uploadsFolder = Path.Combine(_environment.WebRootPath, "images/eventTypes");
-                    if (!Directory.Exists(uploadsFolder)) Directory.CreateDirectory(uploadsFolder);
-
-                    string uniqueFileName = Guid.NewGuid().ToString() + "_" + Path.GetFileName(imageFile.FileName);
-                    string filePath = Path.Combine(uploadsFolder, uniqueFileName);
-
-                    using (var fileStream = new FileStream(filePath, FileMode.Create))
-                    {
-                        await imageFile.CopyToAsync(fileStream);
-                    }
-
-                    imagePath = "/images/eventTypes/" + uniqueFileName;
+                    imagePath = await _imageStorage.SaveOriginalAsync(imageFile, "eventTypes");
                 }
                 catch (Exception ex)
                 {
@@ -149,17 +139,21 @@ namespace PtixiakiReservations.Controllers
                         await _context.Event.Where(e => masterEventIds.Contains(e.Id)).ExecuteDeleteAsync();
                 }
 
-                var allPathsToDelete = eventImagePaths.Concat(galleryImagePaths).Where(p => !string.IsNullOrEmpty(p)).ToList();
+                var allPathsToDelete = eventImagePaths.Concat(galleryImagePaths)
+                    .Where(p => !string.IsNullOrEmpty(p))
+                    .Distinct()
+                    .ToList();
+
                 foreach (var path in allPathsToDelete)
                 {
-                    string fullPath = Path.Combine(_environment.WebRootPath, path.TrimStart('/', '\\'));
-                    if (System.IO.File.Exists(fullPath)) System.IO.File.Delete(fullPath);
+                    bool stillUsed = await _context.Event.AnyAsync(e => e.ImagePath == path)
+                        || await _context.Set<EventImage>().AnyAsync(g => g.ImagePath == path);
+                    if (!stillUsed) _imageStorage.DeleteUploadedFile(path);
                 }
 
                 if (!string.IsNullOrEmpty(et.ImagePath))
                 {
-                    string fullPath = Path.Combine(_environment.WebRootPath, et.ImagePath.TrimStart('/', '\\'));
-                    if (System.IO.File.Exists(fullPath)) System.IO.File.Delete(fullPath);
+                    _imageStorage.DeleteUploadedFile(et.ImagePath);
                 }
 
                 _context.EventType.Remove(et);
@@ -205,24 +199,15 @@ namespace PtixiakiReservations.Controllers
                 {
                     try
                     {
-                        string uploadsFolder = Path.Combine(_environment.WebRootPath, "images/eventTypes");
-                        if (!Directory.Exists(uploadsFolder)) Directory.CreateDirectory(uploadsFolder);
+                        var oldPath = et.ImagePath;
+                        var newPath = await _imageStorage.SaveOriginalAsync(imageFile, "eventTypes");
 
-                        if (!string.IsNullOrEmpty(et.ImagePath))
+                        if (!string.IsNullOrEmpty(oldPath))
                         {
-                            string oldPath = Path.Combine(_environment.WebRootPath, et.ImagePath.TrimStart('/', '\\'));
-                            if (System.IO.File.Exists(oldPath)) System.IO.File.Delete(oldPath);
+                            _imageStorage.DeleteUploadedFile(oldPath);
                         }
 
-                        string uniqueFileName = Guid.NewGuid().ToString() + "_" + Path.GetFileName(imageFile.FileName);
-                        string filePath = Path.Combine(uploadsFolder, uniqueFileName);
-
-                        using (var fileStream = new FileStream(filePath, FileMode.Create))
-                        {
-                            await imageFile.CopyToAsync(fileStream);
-                        }
-
-                        et.ImagePath = "/images/eventTypes/" + uniqueFileName;
+                        et.ImagePath = newPath;
                     }
                     catch (Exception ex)
                     {

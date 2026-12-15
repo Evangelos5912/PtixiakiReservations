@@ -7,7 +7,8 @@
     ViewData["Title"] = "Edit Venue";
     var allCategoriesChecked = Model.SelectedEventTypeIds?.Any() != true;
     var eventTypes = (ViewBag.EventTypes as IEnumerable<SelectListItem>)?.ToList() ?? new List<SelectListItem>();
-    var currentImagePath = Url.Content((ViewBag.ImagePath as string) ?? "~/images/image.jpg");
+    var rawImagePath = ViewBag.ImagePath as string;
+    var currentImagePath = Url.Content(string.IsNullOrWhiteSpace(rawImagePath) ? "~/images/image.jpg" : rawImagePath);
     var inputClasses = "block w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 shadow-sm focus:border-indigo-500 focus:ring-2 focus:ring-indigo-500";
 }
 
@@ -140,7 +141,7 @@
             <section class="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
                 <div class="w-full flex flex-col items-center justify-center text-center p-6">
                     <label class="block text-sm font-medium text-gray-700 mb-1">Venue Image</label>
-                    <div class="mt-1 flex flex-col justify-center items-center px-6 pt-5 pb-6 border-2 border-gray-300 border-dashed rounded-lg bg-white h-48 w-full">
+                    <div id="dropArea" class="mt-1 flex flex-col justify-center items-center px-6 pt-5 pb-6 border-2 border-gray-300 border-dashed rounded-lg bg-white h-48 w-full">
                         <div class="text-center">
                             <label for="imageFile" class="cursor-pointer font-medium text-indigo-600 hover:text-indigo-500 transition-colors">
                                 <span>Upload Venue Image</span>
@@ -149,7 +150,7 @@
                         </div>
                     </div>
                     <div id="imagePreviewContainer" class="mt-4 w-full flex justify-center">
-                        <img id="imagePreview" src="@Url.Content((ViewBag.ImagePath as string) ?? "~/images/image.jpg")" class="h-32 w-auto rounded-lg shadow-sm border mx-auto object-cover">
+                        <img id="imagePreview" src="@currentImagePath" onerror="this.onerror=null;this.src='@Url.Content("~/images/image.jpg")';" class="h-32 w-auto rounded-lg shadow-sm border mx-auto object-cover">
                     </div>
                 </div>
             </section>
@@ -174,7 +175,7 @@
     @{ await Html.RenderPartialAsync("_ValidationScriptsPartial"); }
     <script>
         document.addEventListener("DOMContentLoaded", function () {
-            const fileInput = document.getElementById("file_input");
+            const fileInput = document.getElementById("imageFile");
             const imagePreview = document.getElementById("imagePreview");
             const dropArea = document.getElementById("dropArea");
             const categoryCheckBox = document.getElementById("categoryCheckBox");
@@ -243,7 +244,7 @@
             }
             filterCategories();
 
-            function previewImage(file) {
+            function showPreviewFile(file) {
                 if (!file || !file.type.startsWith("image/")) {
                     return;
                 }
@@ -255,41 +256,40 @@
                 reader.readAsDataURL(file);
             }
 
-            fileInput.addEventListener("change", function (event) {
-                previewImage(event.target.files[0]);
-            });
-
-            ["dragenter", "dragover", "dragleave", "drop"].forEach(function (eventName) {
-                dropArea.addEventListener(eventName, function (event) {
-                    event.preventDefault();
-                    event.stopPropagation();
+            if (dropArea && fileInput) {
+                ["dragenter", "dragover", "dragleave", "drop"].forEach(function (eventName) {
+                    dropArea.addEventListener(eventName, function (event) {
+                        event.preventDefault();
+                        event.stopPropagation();
+                    });
                 });
-            });
 
-            ["dragenter", "dragover"].forEach(function (eventName) {
-                dropArea.addEventListener(eventName, function () {
-                    dropArea.classList.add("border-indigo-500", "bg-indigo-50");
+                ["dragenter", "dragover"].forEach(function (eventName) {
+                    dropArea.addEventListener(eventName, function () {
+                        dropArea.classList.add("border-indigo-500", "bg-indigo-50");
+                    });
                 });
-            });
 
-            ["dragleave", "drop"].forEach(function (eventName) {
-                dropArea.addEventListener(eventName, function () {
-                    dropArea.classList.remove("border-indigo-500", "bg-indigo-50");
+                ["dragleave", "drop"].forEach(function (eventName) {
+                    dropArea.addEventListener(eventName, function () {
+                        dropArea.classList.remove("border-indigo-500", "bg-indigo-50");
+                    });
                 });
-            });
 
-            dropArea.addEventListener("drop", function (event) {
-                const file = event.dataTransfer.files[0];
-                if (file) {
-                    fileInput.files = event.dataTransfer.files;
-                    previewImage(file);
-                }
-            });
+                dropArea.addEventListener("drop", function (event) {
+                    const file = event.dataTransfer.files[0];
+                    if (file) {
+                        fileInput.files = event.dataTransfer.files;
+                        showPreviewFile(file);
+                    }
+                });
+            }
         });
+
         function previewImage(input) {
             if (input.files && input.files[0]) {
                 const reader = new FileReader();
-                reader.onload = e => { 
+                reader.onload = e => {
                     document.getElementById('imagePreview').src = e.target.result;
                     document.getElementById('imagePreviewContainer').classList.remove('hidden');
                 };
